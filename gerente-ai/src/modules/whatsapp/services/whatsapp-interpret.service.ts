@@ -24,6 +24,9 @@ import type { InterpretMessageDto } from '../dto/interpret-message.dto';
 import { MessageDedupeService } from './message-dedupe.service';
 import { AiUsageService } from '../../../ai/usage/usage.service';
 import { LimitePorRemitenteService } from './limite-por-remitente.service';
+import { Cronometro, type Medicion } from '../latencia/cronometro';
+import type { Etapa } from '../latencia/etapas';
+import { LatenciaService, type Resultado } from '../latencia/latencia.service';
 import {
   maskPhone,
   normalizePhone,
@@ -128,6 +131,14 @@ export interface InterpretResponse {
     latencyMs: number | null;
     costUsd: number | null;
     durationMs: number;
+    /**
+     * Desglose del tiempo por etapa, en milisegundos.
+     *
+     * Es informativo y aditivo: `durationMs` sigue siendo el total de siempre.
+     * Solo aparecen las etapas que el mensaje recorrio de verdad, asi que un
+     * duplicado trae una sola y un mensaje completo, siete.
+     */
+    etapas: Partial<Record<Etapa, number>>;
   };
   error?: { code: string; retryable: boolean };
 }
@@ -218,6 +229,10 @@ export class WhatsappInterpretService {
     private readonly config: ConfigService,
     @Optional() private readonly usage?: AiUsageService,
     private readonly limite: LimitePorRemitenteService = new LimitePorRemitenteService(),
+    // Con valor por defecto, igual que `limite`: Nest inyecta el singleton del
+    // modulo —que es el mismo que sirve el tablero— y las pruebas que arman el
+    // servicio a mano siguen compilando sin tener que pasarlo.
+    private readonly latencia: LatenciaService = new LatenciaService(),
   ) {}
 
   /**
@@ -235,6 +250,14 @@ export class WhatsappInterpretService {
 
   async interpret(dto: InterpretMessageDto): Promise<InterpretResponse> {
     const startedAt = Date.now();
+    // El cronometro arranca en la primera linea a proposito: lo que se empieza
+    // a medir despues se mide de menos, y una linea base que subestima es peor
+    // que no tener ninguna.
+    const medida: MedicionEnCurso = {
+      cron: new Cronometro(),
+      startedAt,
+      transporteMs: transporteDesde(dto.recibidoEn),
+    };
     const sender = readSender(dto);
 
     if (!sender.phone && !sender.userId) {
@@ -270,7 +293,11 @@ export class WhatsappInterpretService {
         this.logger.log(
           `Mensaje repetido (${dto.messageId}): se reenvia la respuesta anterior.`,
         );
-        return { ...previa, meta: { ...previa.meta, duplicate: true } };
+        const medicion = this.cerrar(medida, 'recepcion', 'duplicado');
+        return {
+          ...previa,
+          meta: { ...previa.meta, duplicate: true, etapas: medicion.etapas },
+        };
       }
 
       // Sin respuesta guardada, el original sigue en curso: contestara el.
@@ -279,6 +306,7 @@ export class WhatsappInterpretService {
         reply: '',
         durationMs: Date.now() - startedAt,
         duplicate: true,
+        etapas: this.cerrar(medida, 'recepcion', 'duplicado').etapas,
       });
     }
 
@@ -295,13 +323,14 @@ export class WhatsappInterpretService {
         reply: MENSAJE_LIMITE_REMITENTE,
         durationMs: Date.now() - startedAt,
         duplicate: false,
+        etapas: this.cerrar(medida, 'recepcion', 'limitado').etapas,
       });
       this.dedupe.remember(dto.messageId, aviso);
       return aviso;
     }
 
     try {
-      const respuesta = await this.process(dto, sender, startedAt);
+      const respuesta = await this.process(dto, sender, medida);
 
       /*
        * Una respuesta degradada NO se memoriza.
@@ -330,8 +359,13 @@ export class WhatsappInterpretService {
   private async process(
     dto: InterpretMessageDto,
     sender: WhatsappSender,
-    startedAt: number,
+    medida: MedicionEnCurso,
   ): Promise<InterpretResponse> {
+    const { cron, startedAt } = medida;
+
+    // Hasta aqui: validacion, duplicados y limite por remitente. Sin I/O.
+    cron.vuelta('recepcion');
+
     // ---- 2. ¿De quien es este remitente? ----------------------------------
     const context = await this.routing.resolve(sender);
 
@@ -351,8 +385,11 @@ export class WhatsappInterpretService {
           : this.unregisteredReply(dto.name, sender),
         durationMs: Date.now() - startedAt,
         duplicate: false,
+        etapas: this.cerrar(medida, 'enrutamiento', 'sin_negocio').etapas,
       });
     }
+
+    cron.vuelta('enrutamiento');
 
     const requestId = dto.messageId ?? `${sender.phone ?? sender.userId}:${Date.now()}`;
     try {
@@ -373,12 +410,15 @@ export class WhatsappInterpretService {
           reply: MENSAJE_LIMITE_PLAN,
           durationMs: Date.now() - startedAt,
           duplicate: false,
+          etapas: this.cerrar(medida, 'cuota', 'limitado').etapas,
         });
         this.dedupe.remember(dto.messageId, aviso);
         return aviso;
       }
       throw error;
     }
+
+    cron.vuelta('cuota');
 
     // ---- 3. Historial ------------------------------------------------------
     // Se lee ANTES de guardar el mensaje nuevo: si no, el modelo recibiria dos
@@ -389,6 +429,8 @@ export class WhatsappInterpretService {
       this.loadHistory(context.sedeId, remitente),
       this.loadQuoted(context.sedeId, dto.quotedMessageId),
     ]);
+
+    cron.vuelta('historial');
 
     // Sin esto no hay forma de saber, leyendo los logs, si una cita no llego o
     // si llego y el modelo la ignoro.
@@ -441,14 +483,50 @@ export class WhatsappInterpretService {
         this.logger.log(
           `Regla de negocio en la sede ${context.sedeId}: ${conversable}`,
         );
+
+        /*
+         * Cuenta como ATENDIDO, no como degradado.
+         *
+         * El modelo respondio, el cerebro hizo su trabajo y el usuario recibe
+         * una respuesta util; lo unico que paso es que la regla dijo que no.
+         * Marcarlo `degradado` inflaria la tasa de fallos del tablero con
+         * casos normales y mandaria a buscar una averia que no existe. La
+         * etapa final es `persistencia` porque es donde se corto.
+         */
         return this.businessRuleResponse(
           conversable,
           context,
           Date.now() - startedAt,
+          this.cerrar(medida, 'persistencia', 'atendido').etapas,
         );
       }
 
-      return this.degradedResponse(error, context, Date.now() - startedAt);
+      // Si el que fallo fue el modelo, todo ese tiempo —incluidos los
+      // reintentos, que son varios segundos— es de la etapa `nlu`: el
+      // proveedor no llega a reportar su latencia, asi que nadie mas lo
+      // atribuiria. Cargarselo a `persistencia` senalaria a la base de datos
+      // por una caida de la IA, que es el peor error posible en un tablero.
+      const culpable: Etapa = LlmError.isLlmError(error)
+        ? 'nlu'
+        : 'persistencia';
+
+      return this.degradedResponse(
+        error,
+        context,
+        Date.now() - startedAt,
+        this.cerrar(medida, culpable, 'degradado').etapas,
+      );
+    }
+
+    // El bloque de arriba es la IA MAS lo que el cerebro escribe despues; el
+    // unico que sabe cuanto tardo el modelo es el proveedor, que lo reporta en
+    // `meta.latencyMs`. Con eso se separan las dos cosas sin tocar el total.
+    cron.vuelta('persistencia');
+    // Mayor que cero, no "es un numero": hay caminos que no llaman al modelo
+    // (una foto en el plan gratuito) y reportan 0. Anotarles una etapa `nlu`
+    // de 0 ms los haria pasar por mensajes completos en el tablero.
+    if (result.meta.latencyMs > 0) {
+      cron.descontar('persistencia', 'nlu', result.meta.latencyMs);
     }
 
     // ---- 5. Funciones que su plan no incluye -------------------------------
@@ -482,6 +560,12 @@ export class WhatsappInterpretService {
     this.logger.log(
       `→ ${result.intent.type} · ${result.intent.amount ?? '-'} ${context.currency} · confianza ${result.intent.confidence} · movimientos=${result.transactions.length} · ${result.meta.provider}/${result.meta.model} · ${Date.now() - startedAt} ms`,
     );
+
+    const medicion = this.cerrar(medida, 'bitacora', 'atendido');
+
+    // El reloj de la etapa `envio` arranca aqui: lo cierra el workflow cuando
+    // confirma el envio en `POST /ai/interpret/enviado`.
+    this.latencia.respuestaEntregada(assistantMessageId);
 
     // ---- 7. Contrato de salida -------------------------------------------
     return {
@@ -520,11 +604,55 @@ export class WhatsappInterpretService {
         latencyMs: result.meta.latencyMs,
         costUsd: result.meta.costUsd,
         durationMs: Date.now() - startedAt,
+        etapas: medicion.etapas,
       },
     };
   }
 
   // ------------------------------------------------------------------ interno
+
+  /**
+   * Cierra la medicion del mensaje, la registra y deja la linea de log.
+   *
+   * Es el UNICO sitio donde se cierra un cronometro, para que ningun camino de
+   * salida se quede sin medir. Nunca lanza: medir es util, pero no al precio
+   * de dejar a un tendero sin respuesta. Misma regla que `saveMessage`.
+   *
+   * La linea de log es el rastro durable de la linea base: los percentiles en
+   * memoria se reinician con cada despliegue, pero estas lineas quedan en el
+   * historial de la plataforma. Lleva milisegundos y nada mas: ni telefonos,
+   * ni nombres de clientes, ni el texto del mensaje.
+   */
+  private cerrar(
+    medida: MedicionEnCurso,
+    etapaFinal: Etapa,
+    resultado: Resultado,
+  ): Medicion {
+    const medicion = medida.cron.cerrar(etapaFinal);
+
+    try {
+      this.latencia.registrar(medicion, resultado, medida.transporteMs);
+
+      this.logger.log(
+        `LATENCIA ${JSON.stringify({
+          resultado,
+          totalMs: medicion.totalMs,
+          ...(medida.transporteMs !== undefined
+            ? { transporte: medida.transporteMs }
+            : {}),
+          ...medicion.etapas,
+        })}`,
+      );
+    } catch (error) {
+      this.logger.warn(
+        `No se pudo registrar la latencia del mensaje: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    }
+
+    return medicion;
+  }
 
   /**
    * El historial es util (auditoria, contexto futuro, soporte) pero no es
@@ -620,6 +748,11 @@ export class WhatsappInterpretService {
    * ocurre despues de responder, y el usuario no tiene por que esperarlo.
    */
   async registrarEnvio(mensajeId: string, wamid: string): Promise<boolean> {
+    // Esta llamada es lo unico que sabe cuando salio el mensaje de verdad: el
+    // envio lo hace el workflow, no el backend. Va antes del UPDATE para que
+    // la etapa no cargue con el tiempo de la escritura.
+    this.latencia.envioConfirmado(mensajeId);
+
     try {
       const { count } = await this.prisma.mensaje.updateMany({
         where: { id: mensajeId, rol: 'ASSISTANT' },
@@ -651,6 +784,7 @@ export class WhatsappInterpretService {
     mensaje: string,
     context: WhatsappContext,
     durationMs: number,
+    etapas: Partial<Record<Etapa, number>> = {},
   ): InterpretResponse {
     return {
       ok: true,
@@ -679,6 +813,7 @@ export class WhatsappInterpretService {
         latencyMs: null,
         costUsd: null,
         durationMs,
+        etapas,
       },
     };
   }
@@ -688,6 +823,7 @@ export class WhatsappInterpretService {
     error: unknown,
     context: WhatsappContext,
     durationMs: number,
+    etapas: Partial<Record<Etapa, number>> = {},
   ): InterpretResponse {
     const llmError = LlmError.isLlmError(error) ? error : null;
     const code = llmError?.code ?? 'unknown';
@@ -725,6 +861,7 @@ export class WhatsappInterpretService {
         latencyMs: null,
         costUsd: null,
         durationMs,
+        etapas,
       },
       error: { code, retryable: llmError?.retryable ?? false },
     };
@@ -876,6 +1013,7 @@ ${url}`,
     reply: string;
     durationMs: number;
     duplicate: boolean;
+    etapas?: Partial<Record<Etapa, number>>;
   }): InterpretResponse {
     return {
       ok: true,
@@ -904,9 +1042,43 @@ ${url}`,
         latencyMs: null,
         costUsd: null,
         durationMs: options.durationMs,
+        etapas: options.etapas ?? {},
       },
     };
   }
+}
+
+/** Lo que hace falta para medir un mensaje de punta a punta. */
+interface MedicionEnCurso {
+  cron: Cronometro;
+  /** La hora de la pared, que es la que alimenta `meta.durationMs`. */
+  startedAt: number;
+  /** Lo que tardo en llegar desde el workflow, si lo reporto. */
+  transporteMs?: number;
+}
+
+/**
+ * Cuanto tardo el mensaje en llegar al backend, segun la marca del workflow.
+ *
+ * Compara dos relojes de maquinas distintas, asi que arrastra el desfase entre
+ * ellas. Con NTP en ambos lados el desfase es de milisegundos y el tramo que
+ * se mide son cientos, asi que sirve como orientacion. Lo que no sirve es una
+ * marca disparatada: una negativa (reloj del workflow adelantado) o de mas de
+ * cinco minutos (marca vieja o mal formada) se descarta en vez de envenenar
+ * el percentil.
+ */
+const MAX_TRANSPORTE_MS = 5 * 60 * 1_000;
+
+function transporteDesde(recibidoEn?: string): number | undefined {
+  if (!recibidoEn) return undefined;
+
+  const marca = Date.parse(recibidoEn);
+  if (Number.isNaN(marca)) return undefined;
+
+  const transcurrido = Date.now() - marca;
+  if (transcurrido < 0 || transcurrido > MAX_TRANSPORTE_MS) return undefined;
+
+  return transcurrido;
 }
 
 /**
