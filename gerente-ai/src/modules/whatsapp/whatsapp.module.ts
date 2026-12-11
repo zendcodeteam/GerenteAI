@@ -4,6 +4,8 @@ import { FinanceAiModule } from '../finance-ai/finance-ai.module';
 import { CuentasProveedoresModule } from '../cuentas-proveedores.module';
 import { PlanesModule } from '../planes.module';
 import { DestinatariosService } from './services/destinatarios.service';
+import { LatenciaService } from './latencia/latencia.service';
+import { MetricasLatenciaController } from './latencia/metricas.controller';
 import { LimitePorRemitenteService } from './services/limite-por-remitente.service';
 import { MessageDedupeService } from './services/message-dedupe.service';
 import { WhatsappInterpretService } from './services/whatsapp-interpret.service';
@@ -25,12 +27,15 @@ import { WhatsappController } from './whatsapp.controller';
  */
 @Module({
   imports: [FinanceAiModule, PlanesModule, CuentasProveedoresModule],
-  controllers: [WhatsappController],
+  controllers: [WhatsappController, MetricasLatenciaController],
   providers: [
     WhatsappInterpretService,
     WhatsappRoutingService,
     MessageDedupeService,
     LimitePorRemitenteService,
+    // Singleton a proposito: la ventana de muestras que llena el servicio al
+    // atender mensajes tiene que ser la misma que lee el tablero.
+    LatenciaService,
     DestinatariosService,
   ],
   exports: [

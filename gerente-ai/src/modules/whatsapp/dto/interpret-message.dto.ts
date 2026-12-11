@@ -3,6 +3,7 @@ import {
   IsBase64,
   IsBoolean,
   IsIn,
+  IsISO8601,
   IsNotEmpty,
   IsObject,
   IsOptional,
@@ -170,4 +171,19 @@ export class InterpretMessageDto {
   @IsOptional()
   @IsBoolean()
   persist?: boolean;
+
+  /**
+   * Cuando le llego el webhook al workflow, en ISO-8601.
+   *
+   * Es el unico dato que el backend NO puede averiguar por su cuenta: el primer
+   * tramo del recorrido (Meta → workflow → esta API) ocurre antes de que exista
+   * la peticion. Sin esta marca, la latencia de ese tramo es invisible.
+   *
+   * Opcional y sin efecto si no llega: mientras el workflow no la mande, todo
+   * funciona igual que hoy y esa etapa sale como no disponible en el tablero.
+   * Nunca cambia la respuesta ni el procesamiento; solo se mide.
+   */
+  @IsOptional()
+  @IsISO8601()
+  recibidoEn?: string;
 }

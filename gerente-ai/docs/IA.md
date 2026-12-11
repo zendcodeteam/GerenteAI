@@ -372,6 +372,9 @@ inyección de prompt no puede hacer que consulte los datos de otro negocio.
 - `GET /ai/status` — proveedor activo, modelo y capacidades.
 - `GET /ai/health` — llamada real al proveedor (gasta unos pocos tokens).
 - `GET /ai/usage/:tenantId` — consumo y cuota del mes.
+- `GET /ai/metricas/latencia` — p50/p95/p99 por etapa del recorrido de un
+  mensaje de WhatsApp. Solo con sesión MASTER, no con la API key del canal;
+  ver [LATENCIA.md](LATENCIA.md).
 
 ---
 

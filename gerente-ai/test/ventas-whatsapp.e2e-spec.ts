@@ -13,6 +13,21 @@ import { PrismaService } from '../src/services/prisma.service';
 import { limpiar, sembrar, type Semilla } from './helpers/contexto';
 
 /**
+ * Un plazo que siempre cae en el futuro.
+ *
+ * Antes aqui habia un '2026-12-01' escrito a mano. El dia que esa fecha
+ * llego, la prueba empezo a fallar sola y parecia una regresion del codigo:
+ * `normalizeDueDate` descarta un plazo que ya paso —un fiado no puede nacer
+ * vencido— y entonces Luka pregunta por la fecha en vez de registrar nada.
+ *
+ * Una fecha fija en una prueba es una bomba de relojeria: funciona hasta que
+ * deja de hacerlo, meses despues, lejos de quien la escribio.
+ */
+const EN_UN_MES = new Date(Date.now() + 30 * 86_400_000)
+  .toISOString()
+  .slice(0, 10);
+
+/**
  * Registrar ventas y gastos por WhatsApp, que es LA funcion del producto.
  *
  * Esta suite nace de una regresion real: al incorporar el inventario
@@ -263,7 +278,7 @@ describe('Registro de ventas y gastos por WhatsApp (e2e)', () => {
             category: 'ventas',
             isCredit: true,
             customerName: 'Doña María',
-            dueDate: '2026-12-01',
+            dueDate: EN_UN_MES,
           }),
         ]),
       );
