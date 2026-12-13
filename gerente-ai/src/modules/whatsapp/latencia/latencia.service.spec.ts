@@ -325,6 +325,8 @@ describe('LatenciaService', () => {
       // Se van las viejas: la muestra mas chica que queda es la 500.
       expect(etapa(resumen, 'nlu').max).toBe(tope + 499);
       expect(resumen.clasificacion.atendido).toBe(tope + 500);
+      // No puede haber mas completos que mensajes en la ventana.
+      expect(resumen.mensajesCompletos).toBe(tope);
     });
 
     it('las entregas sin confirmar no crecen sin tope', () => {

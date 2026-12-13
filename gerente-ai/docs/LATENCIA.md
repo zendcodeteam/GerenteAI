@@ -41,9 +41,9 @@ curl -s https://<api>/ai/metricas/latencia \
   "hasta": "2026-11-05T04:02:19.903Z",
   "ventana": { "maximoMuestras": 1000 },
   "mensajes": 412,                        // aportaron muestras
-  "mensajesCompletos": 388,               // de esos, llegaron al modelo
-  "clasificacion": {
-    "atendido": 388, "degradado": 4, "sin_negocio": 20,
+  "mensajesCompletos": 388,               // los que respaldan "total"
+  "clasificacion": {                      // desde que arrancó el proceso
+    "atendido": 388, "degradado": 4, "error": 0, "sin_negocio": 20,
     "limitado": 2, "duplicado": 11
   },
   "total": { "muestras": 388, "p50": 2140, "p95": 4870, "p99": 9120, "max": 14300 },
@@ -67,9 +67,9 @@ curl -s https://<api>/ai/metricas/latencia \
 | `transporte` | recepcion | Meta → workflow → esta API. **Externa**: ver abajo. |
 | `recepcion` | recepcion | Validación del DTO, deduplicación y límite por remitente. Sin I/O. |
 | `enrutamiento` | bd | Resolver el remitente a una sede. |
-| `cuota` | bd | Reservar el mensaje contra la cuota del plan (transacción `SERIALIZABLE`). |
+| `cuota` | bd | Reservar el mensaje contra la cuota del plan (una transacción con un candado por negocio). |
 | `historial` | bd | Leer los turnos anteriores y el mensaje citado. |
-| `nlu` | nlu | La llamada al modelo. La mide el proveedor, no el cronómetro. |
+| `nlu` | nlu | Todo lo que se espera al modelo: reintentos, proveedor de respaldo y corrección de JSON incluidos. |
 | `persistencia` | bd | Lo que el cerebro financiero hace con la intención. |
 | `bitacora` | bd | Guardar el par pregunta/respuesta. |
 | `envio` | envio | Respuesta devuelta → el workflow confirma el envío. **Externa**. |
@@ -101,6 +101,15 @@ reintentos aparecerían como tiempo de base de datos. Lo encontró una prueba
 manual: un 503 de Gemini dejaba 8,4 s en `persistencia`. Un tablero que señala
 al culpable equivocado es peor que no tener tablero.
 
+**`nlu` no es `meta.latencyMs`.** Ese campo lo reporta el proveedor y es solo el
+último intento, el que respondió. `nlu` es la espera completa: si el modelo
+falla y contesta a la segunda, las dos llamadas y la pausa son del modelo, no
+de la base de datos.
+
+**`error` es que nadie respondió.** El backend lanzó y el workflow recibió un
+5xx. Se anota la etapa donde se cortó (`enrutamiento`, `cuota`…), que es la
+pista para buscar la causa. Como los degradados, no cuenta en el `total`.
+
 **Duplicados y limitados no entran en la ventana.** Los dos contestan en
 microsegundos: contarlos bajaría los percentiles sin que el sistema haya
 mejorado en nada. Se cuentan en `clasificacion` y nada más.
@@ -118,16 +127,21 @@ recorrió. Anotarle 0 ms bajaría su percentil con trabajo que nunca se hizo.
 ## La etapa `transporte` depende del workflow
 
 Es el único dato que el backend no puede averiguar solo: el primer tramo ocurre
-antes de que exista la petición. Para medirlo, el workflow debe mandar en
+antes de que exista la petición. Para medirlo, el workflow manda en
 `POST /ai/interpret` un campo más:
 
 ```jsonc
 { "recibidoEn": "2026-11-05T03:10:22.481Z" }  // ISO-8601, cuándo le llegó el webhook
 ```
 
+La hora se toma en el nodo **Extraer datos**, justo al recibir el webhook, y no
+en el nodo que llama al backend. `$now` vale lo que vale cuando se ejecuta el
+nodo: puesto en la petición HTTP mediría casi cero y dejaría fuera la descarga
+de las notas de voz, que es lo que más tarda de este tramo.
+
 Es **opcional y sin efecto**: mientras no llegue, todo funciona igual y la
 etapa simplemente no aparece en el tablero. No cambia la respuesta ni el
-procesamiento.
+procesamiento, y una marca mal formada se ignora.
 
 ## Alcance y límites
 

@@ -15,6 +15,8 @@ export type Resultado =
   | 'atendido'
   /** La IA fallo y se respondio el texto degradado. */
   | 'degradado'
+  /** El backend fallo y el workflow recibio un error: nadie respondio. */
+  | 'error'
   /** Numero sin negocio asociado: no se llamo al modelo. */
   | 'sin_negocio'
   /** Supero su limite de mensajes: no se proceso. */
@@ -25,6 +27,7 @@ export type Resultado =
 const RESULTADOS: readonly Resultado[] = [
   'atendido',
   'degradado',
+  'error',
   'sin_negocio',
   'limitado',
   'duplicado',
@@ -67,8 +70,9 @@ export interface ResumenLatencia {
   ventana: { maximoMuestras: number };
   /** Mensajes que aportaron muestras (sin duplicados ni limitados). */
   mensajes: number;
-  /** De esos, los que recorrieron el camino completo hasta el modelo. */
+  /** Las muestras que respaldan `total`: llegaron al modelo y se atendieron. */
   mensajesCompletos: number;
+  /** Desde que arranco el proceso, no solo los de la ventana. */
   clasificacion: Record<Resultado, number>;
   /**
    * Extremo a extremo dentro del backend, solo de los mensajes completos.
@@ -116,12 +120,11 @@ export class LatenciaService {
   private readonly conteo: Record<Resultado, number> = {
     atendido: 0,
     degradado: 0,
+    error: 0,
     sin_negocio: 0,
     limitado: 0,
     duplicado: 0,
   };
-
-  private completos = 0;
 
   /**
    * Respuestas entregadas que esperan su confirmacion de envio.
@@ -165,7 +168,6 @@ export class LatenciaService {
       // latencia de un mensaje que funciono, que es lo que mide `total`.
       const completo =
         resultado === 'atendido' && medicion.etapas.nlu !== undefined;
-      if (completo) this.completos++;
 
       const porGrupo = new Map<Grupo, number>();
 
@@ -264,7 +266,9 @@ export class LatenciaService {
         : null,
       ventana: { maximoMuestras: this.maxMuestras },
       mensajes: this.marcas.length,
-      mensajesCompletos: this.completos,
+      // Sale de la propia serie y no de un contador: la ventana se acota a
+      // 1.000 y un acumulado acabaria diciendo "1.500 completos de 1.000".
+      mensajesCompletos: total?.length ?? 0,
       clasificacion: Object.fromEntries(
         RESULTADOS.map((resultado) => [resultado, this.conteo[resultado]]),
       ) as Record<Resultado, number>,
