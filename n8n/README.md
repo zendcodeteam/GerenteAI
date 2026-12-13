@@ -276,7 +276,7 @@ libre funciona.
 ```bash
 cd gerente-ai
 npm install
-npx prisma db push     # NO `migrate deploy`: el repo no tiene prisma/migrations
+npx prisma db push     # todavía NO `migrate deploy`: ver DESPLIEGUE-RENDER.md
 npm run build
 npm run start:prod
 ```
