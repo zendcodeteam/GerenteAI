@@ -171,6 +171,10 @@ export async function sembrar(prisma: PrismaService): Promise<Semilla> {
       nombre: 'Sede Centro',
       telefono: '+573001110001',
       negocioId: negocio.id,
+      // "La primera sede" es la más antigua. Creadas en el mismo milisegundo,
+      // desempataba el id, que es aleatorio, y las pruebas de planes fallaban
+      // unas veces sí y otras no.
+      createdAt: new Date(Date.now() - 60_000),
     },
   });
   const sedeB = await prisma.sede.create({
