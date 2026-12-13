@@ -218,6 +218,12 @@
               "name": "mediaMimeType",
               "value": "={{ $json.body.entry[0].changes[0].value.messages?.[0]?.audio?.mime_type || $json.body.entry[0].changes[0].value.messages?.[0]?.image?.mime_type || '' }}",
               "type": "string"
+            },
+            {
+              "id": "c1-recibido-en",
+              "name": "recibidoEn",
+              "value": "={{ $now.toISO() }}",
+              "type": "string"
             }
           ]
         },
@@ -241,7 +247,7 @@
         "genericAuthType": "httpHeaderAuth",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify(Object.fromEntries(Object.entries({ message: $json.message, phone: $json.phone, userId: $json.userId, username: $json.username, name: $json.name, conversationId: $json.conversationId, messageId: $json.messageId, quotedMessageId: $json.quotedMessageId, media: $json.media }).filter(([, v]) => v !== undefined && v !== null && v !== ''))) }}",
+        "jsonBody": "={{ JSON.stringify(Object.fromEntries(Object.entries({ message: $json.message, phone: $json.phone, userId: $json.userId, username: $json.username, name: $json.name, conversationId: $json.conversationId, messageId: $json.messageId, quotedMessageId: $json.quotedMessageId, media: $json.media, recibidoEn: $json.recibidoEn }).filter(([, v]) => v !== undefined && v !== null && v !== ''))) }}",
         "options": {
           "timeout": 90000
         }

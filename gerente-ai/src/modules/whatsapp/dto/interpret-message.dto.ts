@@ -3,7 +3,6 @@ import {
   IsBase64,
   IsBoolean,
   IsIn,
-  IsISO8601,
   IsNotEmpty,
   IsObject,
   IsOptional,
@@ -181,9 +180,10 @@ export class InterpretMessageDto {
    *
    * Opcional y sin efecto si no llega: mientras el workflow no la mande, todo
    * funciona igual que hoy y esa etapa sale como no disponible en el tablero.
-   * Nunca cambia la respuesta ni el procesamiento; solo se mide.
+   * Nunca cambia la respuesta ni el procesamiento; solo se mide. Por eso no se
+   * valida el formato aqui: una marca mal formada se ignora al medir, no
+   * devuelve un 400 que deje al usuario sin respuesta.
    */
   @IsOptional()
-  @IsISO8601()
   recibidoEn?: string;
 }

@@ -1,8 +1,13 @@
+import { BadRequestException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
 import { LlmError } from '../../../ai/core/llm.errors';
 import type { PrismaService } from '../../../services/prisma.service';
-import { WhatsAppMessageService } from '../../finance-ai/services/whatsapp-message.service';
+import type { AiUsageService } from '../../../ai/usage/usage.service';
+import type {
+  WhatsAppMessageRequest,
+  WhatsAppMessageService,
+} from '../../finance-ai/services/whatsapp-message.service';
 import { LimitePorRemitenteService } from '../services/limite-por-remitente.service';
 import { MessageDedupeService } from '../services/message-dedupe.service';
 import { WhatsappInterpretService } from '../services/whatsapp-interpret.service';
@@ -60,7 +65,13 @@ function armar(
     falla?: boolean;
     /** El fallo no es del modelo, sino de lo que viene despues. */
     fallaFueraDelModelo?: boolean;
+    /** Lo que se espero al modelo en total. Por defecto, un solo intento. */
+    esperaMs?: number;
     latencyMs?: number;
+    /** El dominio dice que no DESPUES de que el modelo contesto. */
+    reglaDeNegocio?: boolean;
+    /** La base de datos falla al reservar la cuota. */
+    fallaLaCuota?: boolean;
   } = {},
 ) {
   const {
@@ -101,7 +112,7 @@ function armar(
   } as unknown as WhatsappRoutingService;
 
   const whatsapp = {
-    handleMessage: async () => {
+    handleMessage: async (request: WhatsAppMessageRequest) => {
       // El bloque del cerebro tarda de verdad, para que haya algo que repartir
       // entre la llamada al modelo y lo que se escribe despues.
       await esperar(ESPERA_DEL_MODELO_MS);
@@ -112,7 +123,14 @@ function armar(
           providerId: 'gemini',
         });
       }
-      return respuestaDelCerebro(opciones.latencyMs);
+      const latencyMs = opciones.latencyMs ?? LATENCIA_DEL_MODELO_MS;
+      if (latencyMs > 0) {
+        request.alEsperarAlModelo?.(opciones.esperaMs ?? latencyMs);
+      }
+      if (opciones.reglaDeNegocio) {
+        throw new BadRequestException('No hay stock suficiente de "Pan".');
+      }
+      return respuestaDelCerebro(latencyMs);
     },
   } as unknown as WhatsAppMessageService;
 
@@ -123,7 +141,12 @@ function armar(
     new MessageDedupeService(),
     prisma,
     { get: () => undefined } as unknown as ConfigService,
-    undefined,
+    opciones.fallaLaCuota
+      ? ({
+          reserveWhatsAppMessage: () =>
+            Promise.reject(new Error('la base no responde')),
+        } as unknown as AiUsageService)
+      : undefined,
     new LimitePorRemitenteService(),
     latencia,
   );
@@ -280,6 +303,56 @@ describe('Instrumentación de latencia sobre el flujo real', () => {
       expect(resumen.etapas.find((e) => e.etapa === 'nlu')?.muestras).toBe(1);
     });
 
+    // Con un reintento, el proveedor solo reporta la llamada que respondio. La
+    // primera y la pausa tambien se esperaron, y no son de la base de datos.
+    it('los reintentos del modelo son de nlu aunque al final responda', async () => {
+      const { service } = armar({ esperaMs: 38, latencyMs: 5 });
+
+      const respuesta = await service.interpret(mensaje());
+
+      expect(respuesta.meta.etapas.nlu).toBe(38);
+      expect(respuesta.meta.etapas.persistencia).toBeLessThan(30);
+      // El dato del proveedor no cambia de significado.
+      expect(respuesta.meta.latencyMs).toBe(5);
+    });
+
+    it('una regla de negocio no le carga el modelo a la base de datos', async () => {
+      const { service, latencia } = armar({
+        reglaDeNegocio: true,
+        esperaMs: 38,
+      });
+
+      const respuesta = await service.interpret(mensaje());
+
+      expect(respuesta.reply).toContain('No hay stock');
+      expect(respuesta.meta.etapas.nlu).toBe(38);
+      expect(respuesta.meta.etapas.persistencia).toBeLessThan(30);
+      expect(latencia.resumen().clasificacion.atendido).toBe(1);
+    });
+
+    // Es lo que n8n ve como un 500. Antes no dejaba rastro en el tablero.
+    it('si el backend lanza, queda como error y dice en que etapa fue', async () => {
+      const { service, latencia } = armar({ fallaLaCuota: true });
+      const fallido = mensaje({ messageId: 'wamid.falla' });
+
+      await expect(service.interpret(fallido)).rejects.toThrow(
+        'la base no responde',
+      );
+      const resumen = latencia.resumen();
+
+      expect(resumen.clasificacion).toMatchObject({ error: 1, atendido: 0 });
+      expect(resumen.etapas.map((e) => e.etapa)).toEqual([
+        'recepcion',
+        'enrutamiento',
+        'cuota',
+      ]);
+      expect(resumen.total).toBeNull();
+
+      // Y el reintento de n8n se vuelve a atender, no pasa por duplicado.
+      await expect(service.interpret(fallido)).rejects.toThrow();
+      expect(latencia.resumen().clasificacion.error).toBe(2);
+    });
+
     it('un duplicado se cuenta pero no ensucia los percentiles', async () => {
       const { service, latencia } = armar();
       const repetido = mensaje({ messageId: 'wamid.repetido' });
@@ -370,6 +443,19 @@ describe('Instrumentación de latencia sobre el flujo real', () => {
       const respuesta = await service.interpret(mensaje());
 
       expect(respuesta.ok).toBe(true);
+      expect(
+        latencia.resumen().etapas.some((e) => e.etapa === 'transporte'),
+      ).toBe(false);
+    });
+
+    it('una marca mal formada se ignora y el mensaje se atiende', async () => {
+      const { service, latencia } = armar();
+
+      for (const recibidoEn of ['ayer', '', 12345, null, {}]) {
+        const respuesta = await service.interpret(mensaje({ recibidoEn }));
+        expect(respuesta.ok).toBe(true);
+      }
+
       expect(
         latencia.resumen().etapas.some((e) => e.etapa === 'transporte'),
       ).toBe(false);

@@ -201,6 +201,110 @@ describe('Consumo de IA (contra Postgres real)', () => {
     });
   });
 
+  /**
+   * n8n atiende los mensajes en paralelo, así que las reservas llegan a la vez.
+   *
+   * Con la transacción Serializable que había, Postgres abortaba una de cada
+   * varias (P2034) aunque fueran de negocios distintos, y el mensaje terminaba
+   * en un 500.
+   */
+  describe('reservas simultáneas', () => {
+    const contexto = (tenantId: string, plan = 'asistente') => ({
+      tenantId,
+      feature: 'whatsapp.request',
+      plan,
+      periodo: { inicio: DESDE, fin: HASTA },
+    });
+
+    const reservar = (tenantId: string, id: string, plan?: string) =>
+      repo.reserveWhatsAppMessage(contexto(tenantId, plan), id);
+
+    const contar = (resultados: PromiseSettledResult<unknown>[]) => ({
+      entraron: resultados.filter((r) => r.status === 'fulfilled').length,
+      motivos: [
+        ...new Set(
+          resultados.flatMap((r) =>
+            r.status === 'rejected' ? [(r.reason as Error).message] : [],
+          ),
+        ),
+      ],
+    });
+
+    it('mensajes de negocios distintos no se estorban', async () => {
+      const negocios = await Promise.all(
+        Array.from({ length: 10 }, (_, i) =>
+          prisma.negocio.create({ data: { nombre: `Simultaneo ${i}` } }),
+        ),
+      );
+
+      const resultados = await Promise.allSettled(
+        negocios.flatMap((n) =>
+          Array.from({ length: 4 }, (_, i) =>
+            reservar(n.id, `wamid.${n.id}.${i}`),
+          ),
+        ),
+      );
+
+      expect(contar(resultados)).toEqual({ entraron: 40, motivos: [] });
+    });
+
+    it('varios mensajes del mismo negocio entran todos', async () => {
+      const resultados = await Promise.allSettled(
+        Array.from({ length: 20 }, (_, i) => reservar(negocioId, `wamid.${i}`)),
+      );
+
+      expect(contar(resultados)).toEqual({ entraron: 20, motivos: [] });
+      expect(await repo.countMessages(negocioId, DESDE, HASTA)).toBe(20);
+    });
+
+    // Lo que Serializable sí garantizaba y no se puede perder.
+    it('nadie se pasa del cupo aunque lleguen a la vez', async () => {
+      await prisma.consumoIa.createMany({
+        data: Array.from({ length: 95 }, () => ({
+          negocioId,
+          feature: 'whatsapp.request',
+          providerId: 'whatsapp-request',
+          model: 'reserved',
+          inputTokens: 0,
+          outputTokens: 0,
+          costoUsd: 0,
+          exitosa: true,
+          createdAt: AHORA,
+        })),
+      });
+
+      const resultados = await Promise.allSettled(
+        Array.from({ length: 20 }, (_, i) => reservar(negocioId, `wamid.${i}`)),
+      );
+
+      expect(contar(resultados)).toEqual({
+        entraron: 5,
+        motivos: ['quota_exceeded'],
+      });
+      expect(await repo.countMessages(negocioId, DESDE, HASTA)).toBe(100);
+    });
+
+    it('el mismo mensaje repetido a la vez gasta un solo cupo', async () => {
+      const resultados = await Promise.allSettled(
+        Array.from({ length: 10 }, () => reservar(negocioId, 'wamid.repetido')),
+      );
+
+      expect(contar(resultados)).toEqual({ entraron: 10, motivos: [] });
+      expect(await repo.countMessages(negocioId, DESDE, HASTA)).toBe(1);
+    });
+
+    it('un plan sin tope reserva igual y deja registro', async () => {
+      const resultados = await Promise.allSettled(
+        Array.from({ length: 20 }, (_, i) =>
+          reservar(negocioId, `wamid.${i}`, 'corporativo'),
+        ),
+      );
+
+      expect(contar(resultados)).toEqual({ entraron: 20, motivos: [] });
+      expect(await repo.countMessages(negocioId, DESDE, HASTA)).toBe(20);
+    });
+  });
+
   describe('resumen', () => {
     it('suma tokens y coste, y desglosa por proveedor', async () => {
       await repo.record(llamada());

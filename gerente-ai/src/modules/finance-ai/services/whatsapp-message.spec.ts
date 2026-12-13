@@ -704,6 +704,35 @@ describe('WhatsAppMessageService', () => {
   });
 });
 
+// El tablero de latencia separa con esto lo que tarda el modelo de lo que tarda
+// la base de datos. Tiene que avisar tambien cuando el modelo falla.
+describe('alEsperarAlModelo', () => {
+  it.each([
+    ['responde', () => Promise.resolve()],
+    ['falla', () => Promise.reject(new Error('503'))],
+  ])('avisa la espera una vez cuando el modelo %s', async (_, final) => {
+    const { service } = buildService({ type: 'unclear' });
+    const llm = (service as unknown as { llm: LlmService }).llm;
+    const original = llm.completeJson.bind(llm);
+    llm.completeJson = (async (...args: Parameters<typeof original>) => {
+      await new Promise((listo) => setTimeout(listo, 30));
+      await final();
+      return original(...args);
+    }) as typeof llm.completeJson;
+    const esperas: number[] = [];
+
+    await service
+      .handleMessage({
+        ...BASE_REQUEST,
+        alEsperarAlModelo: (ms) => esperas.push(ms),
+      })
+      .catch(() => undefined);
+
+    expect(esperas).toHaveLength(1);
+    expect(esperas[0]).toBeGreaterThanOrEqual(25);
+  });
+});
+
 describe('periodRange', () => {
   // Miercoles 15 de julio de 2026.
   const wednesday = new Date(2026, 6, 15, 10, 0, 0);

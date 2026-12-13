@@ -14,21 +14,20 @@ El código de la integración (`POST /ai/interpret`) está en la rama
 
 ## ⚠️ Dos cosas que hay que resolver sí o sí
 
-### 1. No hay migraciones de Prisma en el repo
+### 1. Las migraciones de Prisma están incompletas
 
-`prisma/migrations/` no existe, así que **`npx prisma migrate deploy` no crea
-ninguna tabla** — corre, dice "no pending migrations" y el servicio arranca contra
-una base vacía. Después todo falla con errores de tabla inexistente.
+`prisma/migrations/` existe y crea casi toda la base, pero **no todo lo que tiene
+`schema.prisma`**. Con solo `npx prisma migrate deploy` sobre una base vacía faltan
+`Usuario.intentosFallidos`, `Usuario.bloqueadoHasta`, la tabla `BitacoraAuditoria`
+y el índice por fecha de `Mensaje`, y el inicio de sesión falla.
 
 Dos salidas:
 
 - **Rápida** (lo que se viene usando): `npx prisma db push` en el Start Command.
-- **Correcta a mediano plazo**: generar la migración inicial y commitearla:
-  ```bash
-  npx prisma migrate dev --name init
-  git add prisma/migrations && git commit
-  ```
-  y ahí sí usar `migrate deploy`.
+  Deja la base igual al esquema, pero no ejecuta lo escrito a mano en las
+  migraciones: los `CHECK` y los ajustes de datos.
+- **Correcta a mediano plazo**: agregar la migración que falta y pasar a
+  `migrate deploy`. La define quien administra la base de datos.
 
 Abajo va la opción rápida.
 

@@ -114,6 +114,14 @@ export interface WhatsAppMessageRequest {
   /** Identificador único del mensaje entrante de WhatsApp. */
   requestId?: string;
   /**
+   * Recibe cuanto se espero al modelo en total, en milisegundos.
+   *
+   * No es `meta.latencyMs`: ese es solo el ultimo intento, el que respondio.
+   * Aqui entran tambien los reintentos, el proveedor de respaldo y la segunda
+   * vuelta cuando el JSON llega roto. Se avisa aunque la llamada falle.
+   */
+  alEsperarAlModelo?: (ms: number) => void;
+  /**
    * El mensaje al que el usuario esta respondiendo, cuando cito uno.
    *
    * En WhatsApp se puede responder a un mensaje concreto, y la gente lo usa
@@ -240,8 +248,9 @@ export class WhatsAppMessageService {
     };
 
     // ---- 1. La IA interpreta el mensaje -----------------------------------
-    const { data, response } =
-      await this.llm.completeJson<WhatsAppIntentOutput>(
+    const inicioModelo = performance.now();
+    const { data, response } = await this.llm
+      .completeJson<WhatsAppIntentOutput>(
         {
           // Los ~14.500 tokens del prompt viajan identicos en cada mensaje;
           // solo cambia el bloque de contexto que va al final. Marcandolos
@@ -277,6 +286,9 @@ export class WhatsAppMessageService {
           maxOutputTokens: 2048,
         },
         context,
+      )
+      .finally(() =>
+        request.alEsperarAlModelo?.(performance.now() - inicioModelo),
       );
 
     const intent = this.normalizeIntent(data);

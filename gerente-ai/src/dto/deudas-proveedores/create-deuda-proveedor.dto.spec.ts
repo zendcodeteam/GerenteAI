@@ -2,6 +2,7 @@ import 'reflect-metadata';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import { CreateDeudaProveedorDto } from './create-deuda-proveedor.dto';
+import { UpdateDeudaProveedorDto } from './update-deuda-proveedor.dto';
 import { ModalidadDeudaProveedor, EstadoDeudaProveedor } from '@prisma/client';
 
 async function validar(cuerpo: object) {
@@ -155,6 +156,51 @@ describe('CreateDeudaProveedorDto - Modelo de datos de deuda con proveedor', () 
         modalidad: ModalidadDeudaProveedor.UNICO,
       });
       expect(errores).toEqual([]);
+    });
+  });
+
+  // Se prueban los dos DTO: lo que no se deja crear tampoco se puede editar.
+  describe('Fecha límite e interés con valores posibles', () => {
+    const propiedades = async (
+      dto: typeof CreateDeudaProveedorDto | typeof UpdateDeudaProveedorDto,
+      cambio: object,
+    ) =>
+      (
+        await validate(
+          plainToInstance(dto as typeof CreateDeudaProveedorDto, {
+            ...payloadBaseValido,
+            ...cambio,
+          }),
+        )
+      ).map((e) => e.property);
+
+    describe.each([
+      ['crear', CreateDeudaProveedorDto],
+      ['editar', UpdateDeudaProveedorDto],
+    ])('al %s', (_, dto) => {
+      it.each(['mañana', '31/12/2026', '2026-02-31', ''])(
+        'rechaza la fecha "%s"',
+        async (fechaLimite) => {
+          expect(await propiedades(dto, { fechaLimite })).toEqual([
+            'fechaLimite',
+          ]);
+        },
+      );
+
+      it.each(['2026-12-31', '2026-12-31T23:59:59.000Z'])(
+        'acepta la fecha "%s"',
+        async (fechaLimite) => {
+          expect(await propiedades(dto, { fechaLimite })).toEqual([]);
+        },
+      );
+
+      it('rechaza un interés mayor a 100 y acepta el 100', async () => {
+        const conInteres = (porcentajeInteres: number) =>
+          propiedades(dto, { aplicaInteres: true, porcentajeInteres });
+
+        expect(await conInteres(101)).toEqual(['porcentajeInteres']);
+        expect(await conInteres(100)).toEqual([]);
+      });
     });
   });
 });

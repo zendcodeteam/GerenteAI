@@ -129,6 +129,7 @@ describe('Metricas de latencia (e2e)', () => {
       'atendido',
       'degradado',
       'duplicado',
+      'error',
       'limitado',
       'sin_negocio',
     ]);

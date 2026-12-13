@@ -1,12 +1,14 @@
 import { Type } from 'class-transformer';
 import {
   IsBoolean,
+  IsDateString,
   IsEnum,
   IsInt,
   IsNotEmpty,
   IsNumber,
   IsOptional,
   IsString,
+  Max,
   Min,
   ValidateIf,
 } from 'class-validator';
@@ -30,7 +32,10 @@ export class CreateDeudaProveedorDto {
   @Type(() => Number)
   montoTotal!: number;
 
-  @IsString()
+  @IsDateString(
+    { strict: true },
+    { message: 'La fecha límite debe ser una fecha válida (AAAA-MM-DD)' },
+  )
   @IsNotEmpty({ message: 'La fecha límite es obligatoria' })
   fechaLimite!: string;
 
@@ -61,6 +66,7 @@ export class CreateDeudaProveedorDto {
     { message: 'El porcentaje de interés debe ser un número válido' },
   )
   @Min(0, { message: 'El porcentaje de interés no puede ser negativo' })
+  @Max(100, { message: 'El porcentaje de interés no puede ser mayor a 100' })
   @IsNotEmpty({
     message: 'El porcentaje de interés es obligatorio cuando aplica interés',
   })

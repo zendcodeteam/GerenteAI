@@ -255,6 +255,7 @@ export class WhatsappInterpretService {
     // que no tener ninguna.
     const medida: MedicionEnCurso = {
       cron: new Cronometro(),
+      enCurso: 'recepcion',
       startedAt,
       transporteMs: transporteDesde(dto.recibidoEn),
     };
@@ -351,6 +352,10 @@ export class WhatsappInterpretService {
       // El mensaje no llego a atenderse: se libera el id para que el reintento
       // de n8n vuelva a intentarlo en vez de recibir "duplicado".
       this.dedupe.forget(dto.messageId);
+
+      // Es el peor final posible —n8n recibe un 5xx— y sin esto era invisible:
+      // el tablero se veia sano justo cuando los usuarios estaban fallando.
+      this.cerrar(medida, medida.enCurso, 'error');
       throw error;
     }
   }
@@ -365,6 +370,7 @@ export class WhatsappInterpretService {
 
     // Hasta aqui: validacion, duplicados y limite por remitente. Sin I/O.
     cron.vuelta('recepcion');
+    medida.enCurso = 'enrutamiento';
 
     // ---- 2. ¿De quien es este remitente? ----------------------------------
     const context = await this.routing.resolve(sender);
@@ -390,6 +396,7 @@ export class WhatsappInterpretService {
     }
 
     cron.vuelta('enrutamiento');
+    medida.enCurso = 'cuota';
 
     const requestId = dto.messageId ?? `${sender.phone ?? sender.userId}:${Date.now()}`;
     try {
@@ -419,6 +426,7 @@ export class WhatsappInterpretService {
     }
 
     cron.vuelta('cuota');
+    medida.enCurso = 'historial';
 
     // ---- 3. Historial ------------------------------------------------------
     // Se lee ANTES de guardar el mensaje nuevo: si no, el modelo recibiria dos
@@ -431,6 +439,7 @@ export class WhatsappInterpretService {
     ]);
 
     cron.vuelta('historial');
+    medida.enCurso = 'persistencia';
 
     // Sin esto no hay forma de saber, leyendo los logs, si una cita no llego o
     // si llego y el modelo la ignoro.
@@ -442,6 +451,7 @@ export class WhatsappInterpretService {
 
     // ---- 4. Interpretacion ------------------------------------------------
     let result: WhatsAppMessageResult;
+    let esperaDelModeloMs = 0;
     try {
       result = await this.whatsapp.handleMessage({
         tenantId: context.negocioId,
@@ -457,6 +467,9 @@ export class WhatsappInterpretService {
         planName: context.planName,
         planIsFree: context.planIsFree,
         requestId,
+        alEsperarAlModelo: (ms) => {
+          esperaDelModeloMs += ms;
+        },
         history,
         quotedMessage,
         // La nota de voz o la foto, si venia una. El corte por plan lo hace
@@ -491,8 +504,10 @@ export class WhatsappInterpretService {
          * una respuesta util; lo unico que paso es que la regla dijo que no.
          * Marcarlo `degradado` inflaria la tasa de fallos del tablero con
          * casos normales y mandaria a buscar una averia que no existe. La
-         * etapa final es `persistencia` porque es donde se corto.
+         * etapa final es `persistencia` porque es donde se corto, pero lo que
+         * se espero al modelo antes de eso es de `nlu`.
          */
+        this.separarModelo(cron, esperaDelModeloMs);
         return this.businessRuleResponse(
           conversable,
           context,
@@ -509,6 +524,10 @@ export class WhatsappInterpretService {
       const culpable: Etapa = LlmError.isLlmError(error)
         ? 'nlu'
         : 'persistencia';
+      // El modelo respondio y lo que fallo vino despues: cada uno con lo suyo.
+      if (culpable === 'persistencia') {
+        this.separarModelo(cron, esperaDelModeloMs);
+      }
 
       return this.degradedResponse(
         error,
@@ -518,16 +537,8 @@ export class WhatsappInterpretService {
       );
     }
 
-    // El bloque de arriba es la IA MAS lo que el cerebro escribe despues; el
-    // unico que sabe cuanto tardo el modelo es el proveedor, que lo reporta en
-    // `meta.latencyMs`. Con eso se separan las dos cosas sin tocar el total.
-    cron.vuelta('persistencia');
-    // Mayor que cero, no "es un numero": hay caminos que no llaman al modelo
-    // (una foto en el plan gratuito) y reportan 0. Anotarles una etapa `nlu`
-    // de 0 ms los haria pasar por mensajes completos en el tablero.
-    if (result.meta.latencyMs > 0) {
-      cron.descontar('persistencia', 'nlu', result.meta.latencyMs);
-    }
+    this.separarModelo(cron, esperaDelModeloMs);
+    medida.enCurso = 'bitacora';
 
     // ---- 5. Funciones que su plan no incluye -------------------------------
     // El texto lo pone el backend, no el modelo: los precios y el enlace no se
@@ -610,6 +621,24 @@ export class WhatsappInterpretService {
   }
 
   // ------------------------------------------------------------------ interno
+
+  /**
+   * Parte en dos el bloque del cerebro: lo que se espero al modelo y el resto.
+   *
+   * `handleMessage` es la IA MAS lo que se escribe despues. Se usa la espera
+   * completa y no `meta.latencyMs`, que solo trae el ultimo intento: con un
+   * reintento de por medio, la primera llamada y la pausa se le cargaban a la
+   * base de datos.
+   *
+   * Con cero no se anota nada: hay caminos que no llaman al modelo (una foto en
+   * el plan gratuito), y una etapa `nlu` de 0 ms los haria pasar por completos.
+   */
+  private separarModelo(cron: Cronometro, esperaDelModeloMs: number): void {
+    cron.vuelta('persistencia');
+    if (esperaDelModeloMs > 0) {
+      cron.descontar('persistencia', 'nlu', esperaDelModeloMs);
+    }
+  }
 
   /**
    * Cierra la medicion del mensaje, la registra y deja la linea de log.
@@ -1051,6 +1080,8 @@ ${url}`,
 /** Lo que hace falta para medir un mensaje de punta a punta. */
 interface MedicionEnCurso {
   cron: Cronometro;
+  /** La etapa abierta, para saber donde se corto si algo lanza. */
+  enCurso: Etapa;
   /** La hora de la pared, que es la que alimenta `meta.durationMs`. */
   startedAt: number;
   /** Lo que tardo en llegar desde el workflow, si lo reporto. */
@@ -1069,8 +1100,9 @@ interface MedicionEnCurso {
  */
 const MAX_TRANSPORTE_MS = 5 * 60 * 1_000;
 
-function transporteDesde(recibidoEn?: string): number | undefined {
-  if (!recibidoEn) return undefined;
+function transporteDesde(recibidoEn?: unknown): number | undefined {
+  // Sin validar en el DTO a proposito: aqui puede llegar cualquier cosa.
+  if (typeof recibidoEn !== 'string') return undefined;
 
   const marca = Date.parse(recibidoEn);
   if (Number.isNaN(marca)) return undefined;

@@ -15,11 +15,14 @@ import {
 } from '../api/latenciaApi';
 import { REFRESCO_MS, type EstadoLatencia } from '../hooks/useLatencia';
 
-const GRUPOS: readonly Grupo[] = ['recepcion', 'nlu', 'bd', 'envio'];
+// Sin `envio`: compara dos relojes y queda fuera del total. Sumarlo aquí haría
+// que los porcentajes no fueran los del tiempo que muestran las cifras.
+const GRUPOS_DEL_TOTAL: readonly Grupo[] = ['recepcion', 'nlu', 'bd'];
 
 const RESULTADOS: readonly Resultado[] = [
   'atendido',
   'degradado',
+  'error',
   'sin_negocio',
   'limitado',
   'duplicado',
@@ -131,13 +134,13 @@ function BarraEtapa({ etapa, escala }: { etapa: EtapaMedida; escala: number }) {
   );
 }
 
-/** Dónde se va el tiempo: una sola barra partida en los cuatro grupos. */
+/** Dónde se va el tiempo: una sola barra partida en los grupos del total. */
 function ComposicionPorGrupo({
   grupos,
 }: {
   grupos: Partial<Record<Grupo, Percentiles>>;
 }) {
-  const presentes = GRUPOS.filter((g) => grupos[g] !== undefined);
+  const presentes = GRUPOS_DEL_TOTAL.filter((g) => grupos[g] !== undefined);
   const suma = presentes.reduce((acc, g) => acc + (grupos[g]?.p50 ?? 0), 0);
 
   if (suma <= 0) return null;
@@ -209,7 +212,8 @@ export function LatenciaPanel({
     );
   }
 
-  if (error) {
+  // Un refresco fallido no borra lo que ya se estaba viendo: solo se avisa.
+  if (error && !datos) {
     const esPermiso = /403|MASTER|permiso|Forbidden/i.test(error);
 
     return (
@@ -291,6 +295,16 @@ export function LatenciaPanel({
           </button>
         </div>
       </div>
+
+      {error && (
+        <p
+          role="status"
+          className="mt-4 flex items-center gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs font-medium text-foreground"
+        >
+          <AlertTriangle aria-hidden className="h-3.5 w-3.5 shrink-0 text-amber-500" />
+          No se pudo actualizar. Estos son los últimos datos recibidos.
+        </p>
+      )}
 
       {sinMuestras ? (
         /*
@@ -380,12 +394,13 @@ export function LatenciaPanel({
           {/* ---------------------------------------------- clasificación */}
           <div className="mt-6 border-t border-border pt-5">
             <p className="mb-3 text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
-              Cómo terminaron
+              Cómo terminaron (desde el último despliegue)
             </p>
             <div className="flex flex-wrap gap-2">
               {RESULTADOS.map((r) => {
                 const cuantos = datos.clasificacion[r] ?? 0;
-                const esFallo = r === 'degradado' && cuantos > 0;
+                const esFallo =
+                  (r === 'degradado' || r === 'error') && cuantos > 0;
 
                 return (
                   <div

@@ -7,6 +7,7 @@ import {
 import { Prisma } from '@prisma/client';
 import { PrismaService } from './prisma.service';
 import { NegociosService } from './negocios.service';
+import { UserContextCacheService } from './user-context-cache.service';
 import { CreateUsuarioSedeDto } from '../dto/usuario-sedes/create-usuario-sede.dto';
 
 @Injectable()
@@ -14,6 +15,7 @@ export class UsuarioSedesService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly negociosService: NegociosService,
+    private readonly userCache: UserContextCacheService,
   ) {}
 
   async create(userId: string, rolGlobal: string, dto: CreateUsuarioSedeDto) {
@@ -39,7 +41,10 @@ export class UsuarioSedesService {
     }
 
     try {
-      return await this.prisma.usuarioSede.create({ data: dto });
+      const vinculo = await this.prisma.usuarioSede.create({ data: dto });
+      // Los permisos viven 60 s en caché: sin esto, el cambio tarda en notarse.
+      this.userCache.invalidateUser(dto.usuarioId);
+      return vinculo;
     } catch (error) {
       if (
         error instanceof Prisma.PrismaClientKnownRequestError &&
@@ -89,7 +94,10 @@ export class UsuarioSedesService {
       sede.negocioId,
       rolGlobal,
     );
-    return this.prisma.usuarioSede.delete({ where: { id } });
+    const eliminado = await this.prisma.usuarioSede.delete({ where: { id } });
+    // Quien pierde el acceso lo pierde ya, no cuando venza la caché.
+    this.userCache.invalidateUser(vinculo.usuarioId);
+    return eliminado;
   }
 
   private async buscarVinculo(id: string) {

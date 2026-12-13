@@ -48,6 +48,38 @@ describe('Modelo de permisos por sede (contra Postgres real)', () => {
     });
   });
 
+  // Los permisos se guardan 60 s en caché. Cambiar un vínculo tiene que notarse
+  // ya: quien deja de trabajar en una sede no puede seguir vendiendo en ella.
+  describe('cambiar el acceso a una sede surte efecto de inmediato', () => {
+    it('a quien se le quita, deja de operar', async () => {
+      await venderEn(s.adminSedeAId, 'CLIENTE', s.sedeAId, s.gaseosaId);
+
+      const vinculo = await ctx.prisma.usuarioSede.findFirstOrThrow({
+        where: { usuarioId: s.adminSedeAId, sedeId: s.sedeAId },
+      });
+      await ctx.usuarioSedes.remove(vinculo.id, s.duenoId, 'CLIENTE');
+
+      await expect(
+        venderEn(s.adminSedeAId, 'CLIENTE', s.sedeAId, s.gaseosaId),
+      ).rejects.toThrow(ForbiddenException);
+    });
+
+    it('a quien se le da, puede operar', async () => {
+      await expect(
+        venderEn(s.adminSedeAId, 'CLIENTE', s.sedeBId, s.arrozId),
+      ).rejects.toThrow(ForbiddenException);
+
+      await ctx.usuarioSedes.create(s.duenoId, 'CLIENTE', {
+        usuarioId: s.adminSedeAId,
+        sedeId: s.sedeBId,
+      });
+
+      await expect(
+        venderEn(s.adminSedeAId, 'CLIENTE', s.sedeBId, s.arrozId),
+      ).resolves.toBeDefined();
+    });
+  });
+
   describe('administrador de una sede', () => {
     it('opera en la sede que tiene asignada', async () => {
       await expect(

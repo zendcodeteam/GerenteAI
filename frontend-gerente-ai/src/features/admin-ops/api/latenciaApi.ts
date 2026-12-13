@@ -27,6 +27,7 @@ export type Grupo = 'recepcion' | 'nlu' | 'bd' | 'envio';
 export type Resultado =
   | 'atendido'
   | 'degradado'
+  | 'error'
   | 'sin_negocio'
   | 'limitado'
   | 'duplicado';
@@ -99,7 +100,7 @@ export const DETALLE_DE_ETAPA: Record<Etapa, string> = {
   enrutamiento: 'Resolver el teléfono del remitente a una sede.',
   cuota: 'Reservar el mensaje contra la cuota del plan.',
   historial: 'Leer los turnos anteriores y el mensaje citado.',
-  nlu: 'La llamada al modelo. La mide el proveedor, no el cronómetro.',
+  nlu: 'Todo lo que se espera al modelo, reintentos incluidos.',
   persistencia: 'Lo que el cerebro hace con la intención: registrar, consultar.',
   bitacora: 'Guardar el par pregunta/respuesta en el historial.',
   envio: 'Desde que se devuelve la respuesta hasta que el workflow confirma el envío.',
@@ -129,6 +130,7 @@ export const COLOR_DE_GRUPO: Record<Grupo, string> = {
 export const NOMBRE_DE_RESULTADO: Record<Resultado, string> = {
   atendido: 'Atendidos',
   degradado: 'Degradados',
+  error: 'Con error',
   sin_negocio: 'Sin negocio',
   limitado: 'Limitados',
   duplicado: 'Duplicados',
