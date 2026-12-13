@@ -1,11 +1,13 @@
 import { Type } from 'class-transformer';
 import {
   IsBoolean,
+  IsDateString,
   IsEnum,
   IsInt,
   IsNumber,
   IsOptional,
   IsString,
+  Max,
   Min,
   ValidateIf,
 } from 'class-validator';
@@ -26,7 +28,10 @@ export class UpdateDeudaProveedorDto {
   @Type(() => Number)
   montoTotal?: number;
 
-  @IsString()
+  @IsDateString(
+    { strict: true },
+    { message: 'La fecha límite debe ser una fecha válida (AAAA-MM-DD)' },
+  )
   @IsOptional()
   fechaLimite?: string;
 
@@ -51,6 +56,7 @@ export class UpdateDeudaProveedorDto {
   @ValidateIf((o: UpdateDeudaProveedorDto) => o.aplicaInteres === true)
   @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0)
+  @Max(100, { message: 'El porcentaje de interés no puede ser mayor a 100' })
   @IsOptional()
   @Type(() => Number)
   porcentajeInteres?: number;
