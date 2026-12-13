@@ -80,8 +80,38 @@ export class PrismaAiUsageRepository implements AiUsageRepository {
 
   async reserveWhatsAppMessage(context: AiCallContext, requestId: string) {
     const limit = ({ asistente: 100, gerente: 500, director: 1500, socio: 3000, corporativo: Infinity } as Record<string, number>)[context.plan ?? 'asistente'] ?? 100;
+    const data: Prisma.ConsumoIaUncheckedCreateInput = {
+      negocioId: context.tenantId,
+      sedeId: context.businessId ?? null,
+      feature: 'whatsapp.request',
+      solicitudId: requestId,
+      providerId: 'whatsapp-request',
+      model: 'reserved',
+      inputTokens: 0,
+      outputTokens: 0,
+      costoUsd: new Prisma.Decimal(0),
+      latenciaMs: 0,
+      exitosa: true,
+    };
+
     try {
-      const created = await this.prisma.$transaction(async (tx) => {
+      if (limit === Infinity) {
+        // Sin tope no hay nada que contar ni que proteger.
+        await this.prisma.consumoIa.create({ data });
+        return { used: 1, limit, remaining: limit };
+      }
+
+      await this.prisma.$transaction(async (tx) => {
+        // Contar y luego insertar solo es seguro si nadie mas reserva para este
+        // negocio en medio. Un candado por negocio, que Postgres suelta al cerrar
+        // la transaccion, hace esperar unos milisegundos al segundo mensaje.
+        //
+        // Antes era una transaccion Serializable: Postgres abortaba una de las
+        // dos (P2034) incluso entre negocios distintos, y el mensaje acababa en
+        // un 500. Tiene que ser lo primero: el conteo debe ver lo que ya
+        // confirmo quien tenia el candado.
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${context.tenantId}, 0))`;
+
         const used = await tx.consumoIa.count({
           where: {
             negocioId: context.tenantId,
@@ -91,23 +121,9 @@ export class PrismaAiUsageRepository implements AiUsageRepository {
           },
         });
         if (used >= limit) throw new Error('quota_exceeded');
-        return tx.consumoIa.create({
-          data: {
-            negocioId: context.tenantId,
-            sedeId: context.businessId ?? null,
-            feature: 'whatsapp.request',
-            solicitudId: requestId,
-            providerId: 'whatsapp-request',
-            model: 'reserved',
-            inputTokens: 0,
-            outputTokens: 0,
-            costoUsd: new Prisma.Decimal(0),
-            latenciaMs: 0,
-            exitosa: true,
-          },
-        });
-      }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
-      return { used: 1, limit, remaining: Math.max(0, limit - Number(Boolean(created))) };
+        await tx.consumoIa.create({ data });
+      });
+      return { used: 1, limit, remaining: Math.max(0, limit - 1) };
     } catch (error) {
       if (error instanceof Error && error.message === 'quota_exceeded') throw error;
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
