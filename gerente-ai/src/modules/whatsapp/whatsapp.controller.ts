@@ -13,6 +13,11 @@ import { InterpretMessageDto } from './dto/interpret-message.dto';
 import { N8nApiKeyGuard } from './guards/n8n-api-key.guard';
 import { RegistrarEnvioDto } from './dto/registrar-envio.dto';
 import {
+  RecordatorioEnviadoDto,
+  RecordatorioFallidoDto,
+} from './dto/resultado-recordatorio.dto';
+import { RecordatoriosProgramadosService } from '../../services/recordatorios-programados.service';
+import {
   WhatsappInterpretService,
   type InterpretResponse,
 } from './services/whatsapp-interpret.service';
@@ -37,6 +42,7 @@ export class WhatsappController {
     private readonly interpretService: WhatsappInterpretService,
     private readonly destinatarios: DestinatariosService,
     private readonly cuentasProveedores: CuentasProveedoresService,
+    private readonly recordatorios: RecordatoriosProgramadosService,
   ) {}
 
   /**
@@ -106,6 +112,63 @@ export class WhatsappController {
     return {
       total: recordatorios.length,
       recordatorios,
+    };
+  }
+
+  /**
+   * Los recordatorios programados que ya toca enviar.
+   *
+   * n8n pregunta cada tanto, manda lo que salga y reporta como le fue. El
+   * motor no los da por enviados al entregarlos: hasta que no llegue el
+   * reporte siguen pendientes, y ahi es donde vive el reintento.
+   */
+  @Get('recordatorios/pendientes')
+  async recordatoriosPendientes() {
+    const pendientes = await this.recordatorios.pendientes();
+    return {
+      total: pendientes.length,
+      recordatorios: pendientes.map((fila) => ({
+        id: fila.id,
+        tipo: fila.tipo,
+        sedeId: fila.sedeId,
+        destinatario: fila.destinatario,
+        mensaje: fila.mensaje,
+        programadoPara: fila.programadoPara,
+        intentos: fila.intentos,
+      })),
+    };
+  }
+
+  /** n8n confirma que el recordatorio salio. */
+  @Post('recordatorios/enviado')
+  @HttpCode(200)
+  async recordatorioEnviado(@Body() dto: RecordatorioEnviadoDto) {
+    const recordatorio = await this.recordatorios.marcarEnviado(
+      dto.id,
+      dto.wamid,
+    );
+    return { ok: true, estado: recordatorio.estado };
+  }
+
+  /**
+   * n8n reporta que el envio fallo.
+   *
+   * Responde 200 con el estado resultante en vez de un error: a n8n no le
+   * sirve reintentar ESTA llamada —el que falla es el envio, no el reporte— y
+   * lo que necesita saber es si al recordatorio le quedan intentos.
+   */
+  @Post('recordatorios/fallido')
+  @HttpCode(200)
+  async recordatorioFallido(@Body() dto: RecordatorioFallidoDto) {
+    const recordatorio = await this.recordatorios.marcarFallido(
+      dto.id,
+      dto.motivo,
+    );
+    return {
+      ok: true,
+      estado: recordatorio.estado,
+      intentos: recordatorio.intentos,
+      reintentara: recordatorio.estado === 'PENDIENTE',
     };
   }
 

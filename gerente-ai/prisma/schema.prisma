@@ -105,6 +105,7 @@ model Sede {
   reportes           Reporte[]
   bitacorasAuditoria BitacoraAuditoria[]
   dashboardConfigs   DashboardConfig[]
+  recordatorios      RecordatorioProgramado[]
   negocio            Negocio             @relation(fields: [negocioId], references: [id], onDelete: Cascade)
   usuariosSede       UsuarioSede[]
   ventas             Venta[]
@@ -673,4 +674,66 @@ model CuotaPorPagarProveedor {
 
   @@unique([cuentaPorPagarId, numero])
   @@index([cuentaPorPagarId, fechaVencimiento])
+}
+
+/// Un aviso por WhatsApp con fecha y hora de salida.
+///
+/// Es el registro del motor de recordatorios: quien lo programa decide a quien
+/// y cuando, y el motor se encarga de que salga una sola vez, de reintentarlo
+/// si el envio falla y de dejar constancia de lo que si se mando.
+///
+/// `programadoPara` es un instante UTC, pero siempre se calcula sobre el dia
+/// colombiano: un aviso "del 20 a las 8" tiene que salir a las 8 de Bogota, no
+/// a las 8 del contenedor.
+model RecordatorioProgramado {
+  id             String             @id @default(uuid())
+  /// Que clase de aviso es. Define quien lo redacta y que significa la referencia.
+  tipo           TipoRecordatorio
+  /// A que se refiere: el id del fiado, de la cuenta por pagar, de lo que sea.
+  referenciaId   String
+  sedeId         String
+  /// Telefono o identidad de WhatsApp a la que se escribe.
+  destinatario   String
+  /// El texto ya redactado. Se guarda al programar para que el aviso diga lo
+  /// que decia cuando se decidio mandarlo, aunque los datos cambien despues.
+  mensaje        String
+  /// Cuando debe salir. Antes de este instante el motor no lo entrega.
+  programadoPara DateTime
+  estado         EstadoRecordatorio @default(PENDIENTE)
+  /// Cuantas veces se ha intentado enviar. Sube con cada fallo.
+  intentos       Int                @default(0)
+  /// Que dijo el ultimo fallo, para diagnosticar sin entrar a los logs.
+  ultimoError    String?
+  /// Cuando se envio de verdad. null mientras no se haya logrado.
+  enviadoEl      DateTime?
+  /// `wamid` con el que Meta acepto el mensaje, cuando n8n lo reporta.
+  wamid          String?
+  createdAt      DateTime           @default(now())
+  updatedAt      DateTime           @updatedAt
+  sede           Sede               @relation(fields: [sedeId], references: [id], onDelete: Cascade)
+
+  /// Un aviso por asunto: es lo que impide que el mismo fiado se recuerde dos
+  /// veces porque el job corrio dos veces o porque alguien lo reprogramo.
+  @@unique([tipo, referenciaId])
+  /// La consulta del motor: lo que esta por salir, en orden.
+  @@index([estado, programadoPara])
+  @@index([sedeId, estado])
+}
+
+enum TipoRecordatorio {
+  /// Cobrarle a un cliente que debe un fiado.
+  FIADO
+  /// Pagarle a un proveedor una cuenta pendiente.
+  CUENTA_PROVEEDOR
+}
+
+enum EstadoRecordatorio {
+  /// Esperando su hora, o esperando otro intento.
+  PENDIENTE
+  /// Salio y Meta lo acepto.
+  ENVIADO
+  /// Se acabaron los intentos. No se vuelve a tocar sin intervencion.
+  FALLIDO
+  /// Ya no tiene sentido mandarlo: el fiado se cobro, la cuenta se pago.
+  CANCELADO
 }
