@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { PrismaFinanceDataAdapter } from '../src/modules/finance-ai/adapters/prisma-finance-data.adapter';
 import type { Transaction } from '../src/modules/finance-ai/domain/finance.types';
 import { PrismaService } from '../src/services/prisma.service';
+import { CifradoService } from '../src/services/cifrado.service';
 import { limpiar, sembrar, type Semilla } from './helpers/contexto';
 
 /**
@@ -27,7 +28,7 @@ describe('Lo que el bot escribe en la base (e2e)', () => {
   beforeAll(async () => {
     prisma = new PrismaService();
     await prisma.$connect();
-    adaptador = new PrismaFinanceDataAdapter(prisma);
+    adaptador = new PrismaFinanceDataAdapter(prisma, new CifradoService());
   });
 
   afterAll(async () => {

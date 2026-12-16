@@ -23,6 +23,7 @@ import { AbonosModule } from './modules/abonos.module';
 import { ReportesModule } from './modules/reportes.module';
 import { PlanesModule } from './modules/planes.module';
 import { PagosModule } from './modules/pagos.module';
+import { CifradoModule } from './modules/cifrado.module';
 import { RecordatoriosModule } from './modules/recordatorios.module';
 import { RetencionMensajesModule } from './modules/retencion-mensajes.module';
 import { ScheduleModule } from '@nestjs/schedule';
@@ -59,6 +60,7 @@ import { DeudasProveedoresModule } from './modules/deudas-proveedores.module';
     ReportesModule,
     PlanesModule,
     PagosModule,
+    CifradoModule,
     RecordatoriosModule,
     RetencionMensajesModule,
     ScheduleModule.forRoot(),

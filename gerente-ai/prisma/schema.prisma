@@ -362,18 +362,22 @@ model RepartoUtilidad {
 
 model PagoNomina {
   id               String   @id @default(uuid())
+  /// Cifrado en reposo (AES-256-GCM). Un volcado de la base no revela quien
+  /// cobra ni cuanto: son los sueldos del negocio.
   nombreTrabajador String
-  porcentajePago   Decimal  @db.Decimal(5, 2)
-  montoExacto      Decimal  @db.Decimal(12, 2)
+  /// Cifrado. Era Decimal; se guarda como texto porque un numero cifrado ya no
+  /// es un numero. No se pierde nada: la nomina nunca se suma ni se ordena por
+  /// monto en SQL, solo se filtra por fecha.
+  porcentajePago   String
+  /// Cifrado, por lo mismo.
+  montoExacto      String
   fechaPago        DateTime @default(now())
   createdAt        DateTime @default(now())
   updatedAt        DateTime @updatedAt
   sedeId           String
   sede             Sede     @relation(fields: [sedeId], references: [id], onDelete: Cascade)
 
-  @@index([sedeId, nombreTrabajador])
   @@index([sedeId, fechaPago])
-  @@index([nombreTrabajador])
 }
 
 
