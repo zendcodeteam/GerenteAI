@@ -3,6 +3,7 @@ import { Module } from '@nestjs/common';
 import { FinanceAiModule } from '../finance-ai/finance-ai.module';
 import { CuentasProveedoresModule } from '../cuentas-proveedores.module';
 import { PlanesModule } from '../planes.module';
+import { RecordatoriosProgramadosModule } from '../recordatorios-programados.module';
 import { DestinatariosService } from './services/destinatarios.service';
 import { LatenciaService } from './latencia/latencia.service';
 import { MetricasLatenciaController } from './latencia/metricas.controller';
@@ -26,7 +27,12 @@ import { WhatsappController } from './whatsapp.controller';
  * `PrismaService` no se importa: `PrismaModule` es @Global.
  */
 @Module({
-  imports: [FinanceAiModule, PlanesModule, CuentasProveedoresModule],
+  imports: [
+    FinanceAiModule,
+    PlanesModule,
+    CuentasProveedoresModule,
+    RecordatoriosProgramadosModule,
+  ],
   controllers: [WhatsappController, MetricasLatenciaController],
   providers: [
     WhatsappInterpretService,
