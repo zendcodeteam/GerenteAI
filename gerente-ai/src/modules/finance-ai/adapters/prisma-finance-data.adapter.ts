@@ -12,6 +12,7 @@ import {
 } from '@prisma/client';
 
 import { PrismaService } from '../../../services/prisma.service';
+import { CifradoService } from '../../../services/cifrado.service';
 import { normalizarNombreDeProducto } from '../domain/texto-producto';
 import {
   fechaColombiana,
@@ -79,7 +80,10 @@ import type {
 export class PrismaFinanceDataAdapter implements FinanceDataPort {
   private readonly logger = new Logger(PrismaFinanceDataAdapter.name);
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly cifrado: CifradoService,
+  ) {}
 
   // ------------------------------------------------------------------ lectura
 
@@ -405,9 +409,11 @@ export class PrismaFinanceDataAdapter implements FinanceDataPort {
     await this.prisma.pagoNomina.create({
       data: {
         id: payment.id,
-        nombreTrabajador: payment.workerName,
-        porcentajePago: new Prisma.Decimal(payment.percentage),
-        montoExacto: new Prisma.Decimal(payment.amount),
+        // Cifrados en reposo: son los sueldos del negocio y por aqui entran
+        // igual que por el panel.
+        nombreTrabajador: this.cifrado.cifrar(payment.workerName),
+        porcentajePago: this.cifrado.cifrarNumero(payment.percentage),
+        montoExacto: this.cifrado.cifrarNumero(payment.amount),
         // Mediodia UTC, como el resto de fechas sin hora: asi el pago no se
         // corre de dia en ninguna zona horaria.
         fechaPago: new Date(`${payment.date}T12:00:00.000Z`),
@@ -415,9 +421,10 @@ export class PrismaFinanceDataAdapter implements FinanceDataPort {
       },
     });
 
-    this.logger.log(
-      `Nomina: ${payment.workerName} · ${payment.percentage}% · ${payment.amount} en sede ${payment.businessId}.`,
-    );
+    // Sin nombre ni monto: un log con sueldos deshace el cifrado, porque los
+    // logs se copian, se reenvian y se leen desde sitios donde nadie pidio
+    // permiso. Queda lo que sirve para seguir el rastro.
+    this.logger.log(`Pago de nomina registrado en sede ${payment.businessId}.`);
 
     return payment;
   }

@@ -1,5 +1,6 @@
 import { PrismaFinanceDataAdapter } from './prisma-finance-data.adapter';
 import { PrismaService } from '../../../services/prisma.service';
+import { CifradoService } from '../../../services/cifrado.service';
 
 type MockFn = jest.Mock;
 
@@ -42,6 +43,11 @@ describe('PrismaFinanceDataAdapter - Bitácora de Auditoría', () => {
   let prismaMock: MockPrisma;
 
   beforeEach(() => {
+    // El adaptador cifra la nomina: sin clave no puede guardar nada, y
+    // depender de que otro spec la haya dejado puesta hace la prueba
+    // dependiente del orden.
+    process.env.DATOS_ENCRYPTION_KEY = 'a'.repeat(64);
+
     prismaMock = {
       venta: {
         findFirst: jest.fn(),
@@ -67,6 +73,7 @@ describe('PrismaFinanceDataAdapter - Bitácora de Auditoría', () => {
 
     adapter = new PrismaFinanceDataAdapter(
       prismaMock as unknown as PrismaService,
+      new CifradoService(),
     );
   });
 
