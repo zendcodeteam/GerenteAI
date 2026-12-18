@@ -14,6 +14,7 @@ import { ClientesService } from '../../src/services/clientes.service';
 import { ProveedoresService } from '../../src/services/proveedores.service';
 import { CuentasProveedoresService } from '../../src/services/cuentas-proveedores.service';
 import { GastosService } from '../../src/services/gastos.service';
+import { NominaService } from '../../src/services/nomina.service';
 import { PagosService } from '../../src/services/pagos.service';
 
 export interface Contexto {
@@ -31,6 +32,7 @@ export interface Contexto {
   proveedores: ProveedoresService;
   cuentasProveedores: CuentasProveedoresService;
   gastos: GastosService;
+  nomina: NominaService;
   pagos: PagosService;
 }
 
@@ -55,6 +57,7 @@ export async function crearContexto(): Promise<Contexto> {
       ProveedoresService,
       CuentasProveedoresService,
       GastosService,
+      NominaService,
       PagosService,
     ],
   }).compile();
@@ -77,6 +80,7 @@ export async function crearContexto(): Promise<Contexto> {
     proveedores: moduleRef.get(ProveedoresService),
     cuentasProveedores: moduleRef.get(CuentasProveedoresService),
     gastos: moduleRef.get(GastosService),
+    nomina: moduleRef.get(NominaService),
     pagos: moduleRef.get(PagosService),
   };
 }
@@ -95,6 +99,7 @@ export async function limpiar(prisma: PrismaService) {
   await prisma.compra.deleteMany();
   await prisma.abono.deleteMany();
   await prisma.gasto.deleteMany();
+  await prisma.pagoNomina.deleteMany();
   await prisma.producto.deleteMany();
   await prisma.cliente.deleteMany();
   await prisma.proveedor.deleteMany();
