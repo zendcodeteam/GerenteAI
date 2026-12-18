@@ -40,7 +40,7 @@ export class NominaService {
     // Criterio 2: Porcentaje entre 0 y 100; monto > 0
     if (
       typeof dto.porcentajePago !== 'number' ||
-      isNaN(dto.porcentajePago) ||
+      !Number.isFinite(dto.porcentajePago) ||
       dto.porcentajePago < 0 ||
       dto.porcentajePago > 100
     ) {
@@ -51,7 +51,7 @@ export class NominaService {
 
     if (
       typeof dto.montoExacto !== 'number' ||
-      isNaN(dto.montoExacto) ||
+      !Number.isFinite(dto.montoExacto) ||
       dto.montoExacto <= 0
     ) {
       throw new BadRequestException(
@@ -59,12 +59,13 @@ export class NominaService {
       );
     }
 
-    if (!dto.sedeId) {
+    const sedeId = dto.sedeId?.trim();
+    if (!sedeId) {
       throw new BadRequestException('La sede es obligatoria');
     }
 
     const sede = await this.prisma.sede.findUnique({
-      where: { id: dto.sedeId },
+      where: { id: sedeId },
     });
     if (!sede) {
       throw new NotFoundException('La sede indicada no existe');
@@ -89,7 +90,7 @@ export class NominaService {
         porcentajePago: new Prisma.Decimal(dto.porcentajePago),
         montoExacto: new Prisma.Decimal(dto.montoExacto),
         fechaPago,
-        sedeId: dto.sedeId,
+        sedeId,
       },
     });
   }
@@ -102,10 +103,11 @@ export class NominaService {
     rolGlobal: string,
     query: QueryPagoNominaDto = {},
   ) {
+    const sedeId = query.sedeId?.trim() || undefined;
     const visibles = await this.negociosService.filtroDeSedes(
       userId,
       rolGlobal,
-      query.sedeId,
+      sedeId,
     );
 
     const where: Prisma.PagoNominaWhereInput = {
@@ -121,12 +123,38 @@ export class NominaService {
     }
 
     if (query.fechaInicio || query.fechaFin) {
-      where.fechaPago = {};
+      let inicio: Date | undefined;
+      let fin: Date | undefined;
+
       if (query.fechaInicio) {
-        where.fechaPago.gte = new Date(query.fechaInicio);
+        inicio = new Date(query.fechaInicio);
+        if (isNaN(inicio.getTime())) {
+          throw new BadRequestException('La fecha de inicio no es válida');
+        }
       }
+
       if (query.fechaFin) {
-        where.fechaPago.lte = new Date(query.fechaFin);
+        const rawFin = query.fechaFin.trim();
+        fin = /^\d{4}-\d{2}-\d{2}$/.test(rawFin)
+          ? new Date(`${rawFin}T23:59:59.999Z`)
+          : new Date(rawFin);
+        if (isNaN(fin.getTime())) {
+          throw new BadRequestException('La fecha de fin no es válida');
+        }
+      }
+
+      if (inicio && fin && inicio > fin) {
+        throw new BadRequestException(
+          'La fecha de inicio no puede ser mayor a la fecha de fin',
+        );
+      }
+
+      where.fechaPago = {};
+      if (inicio) {
+        where.fechaPago.gte = inicio;
+      }
+      if (fin) {
+        where.fechaPago.lte = fin;
       }
     }
 
@@ -151,7 +179,7 @@ export class NominaService {
     }
 
     return this.findAll(userId, rolGlobal, {
-      sedeId,
+      sedeId: sedeId?.trim() || undefined,
       trabajador: term,
     });
   }
@@ -191,7 +219,7 @@ export class NominaService {
     if (dto.porcentajePago !== undefined) {
       if (
         typeof dto.porcentajePago !== 'number' ||
-        isNaN(dto.porcentajePago) ||
+        !Number.isFinite(dto.porcentajePago) ||
         dto.porcentajePago < 0 ||
         dto.porcentajePago > 100
       ) {
@@ -205,7 +233,7 @@ export class NominaService {
     if (dto.montoExacto !== undefined) {
       if (
         typeof dto.montoExacto !== 'number' ||
-        isNaN(dto.montoExacto) ||
+        !Number.isFinite(dto.montoExacto) ||
         dto.montoExacto <= 0
       ) {
         throw new BadRequestException(

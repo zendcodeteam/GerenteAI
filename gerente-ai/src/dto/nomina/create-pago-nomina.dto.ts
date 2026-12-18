@@ -8,7 +8,24 @@ import {
   Max,
   Min,
 } from 'class-validator';
-import { Transform, Type } from 'class-transformer';
+import { Transform } from 'class-transformer';
+
+function toStrictNumber(value: unknown): unknown {
+  if (value === undefined || value === null) {
+    return value;
+  }
+  if (typeof value === 'boolean') {
+    return Number.NaN;
+  }
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    return trimmed === '' ? Number.NaN : Number(trimmed);
+  }
+  if (typeof value === 'number') {
+    return value;
+  }
+  return Number.NaN;
+}
 
 export class CreatePagoNominaDto {
   @IsString({
@@ -16,14 +33,14 @@ export class CreatePagoNominaDto {
   })
   @IsNotEmpty({ message: 'El nombre del trabajador es obligatorio' })
   @Transform(({ value }: { value: unknown }) =>
-    typeof value === 'string' ? value.trim() : (value as string),
+    typeof value === 'string' ? value.trim() : value,
   )
   nombreTrabajador!: string;
 
   /**
    * Porcentaje de pago asignado/liquidado (entre 0 y 100).
    */
-  @Type(() => Number)
+  @Transform(({ value }: { value: unknown }) => toStrictNumber(value))
   @IsNumber(
     { maxDecimalPlaces: 2 },
     {
@@ -38,7 +55,7 @@ export class CreatePagoNominaDto {
   /**
    * Monto exacto liquidado/pagado (> 0).
    */
-  @Type(() => Number)
+  @Transform(({ value }: { value: unknown }) => toStrictNumber(value))
   @IsNumber(
     { maxDecimalPlaces: 2 },
     {
@@ -61,5 +78,8 @@ export class CreatePagoNominaDto {
 
   @IsString({ message: 'La sede es obligatoria' })
   @IsNotEmpty({ message: 'La sede es obligatoria' })
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' ? value.trim() : value,
+  )
   sedeId!: string;
 }
